@@ -8,7 +8,11 @@ export function createMetaRouter({ config, providers }) {
     const ai = providers.status();
     res.json({
       app: 'VelCapHash AI Creator Growth Studio',
-      version: '2.0.0',
+      version: '2.1.0',
+      auth: {
+        required: config.auth.required,
+        registration: true,
+      },
       ai,
       social: {
         youtube: Boolean(config.social.youtubeApiKey),
@@ -39,6 +43,8 @@ export function createMetaRouter({ config, providers }) {
         aiWindowMinutes: config.limits.aiRateWindowMinutes,
         imageRequestsPerWindow: config.limits.imageRateMax,
         imageWindowMinutes: config.limits.imageRateWindowMinutes,
+        userTextPerDay: config.auth.userTextDailyLimit,
+        userImagesPerDay: config.auth.userImageDailyLimit,
       },
       setup: {
         textProviderEnv: ['TEXT_PROVIDER', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY'],

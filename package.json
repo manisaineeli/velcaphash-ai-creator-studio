@@ -1,11 +1,11 @@
 {
   "name": "velcaphash-ai-creator-studio",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "description": "VelCapHash AI Creator Growth Studio - thumbnails, stories, reels and creator research with configurable AI providers.",
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "scripts": {
     "dev": "node node_modules/concurrently/dist/bin/concurrently.js -k -n api,web -c yellow,green \"npm:dev:server\" \"npm:dev:client\"",

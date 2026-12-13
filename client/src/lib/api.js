@@ -1,4 +1,6 @@
-const RAW_BASE = import.meta.env.VITE_API_BASE_URL || '';
+// Optional chaining keeps this module importable from the Node test suite,
+// where Vite's import.meta.env does not exist.
+const RAW_BASE = import.meta.env?.VITE_API_BASE_URL || '';
 export const API_BASE = RAW_BASE.replace(/\/+$/, '');
 
 export class ApiError extends Error {
@@ -23,6 +25,7 @@ async function request(path, { method = 'GET', body, timeoutMs = 120000 } = {}) 
   try {
     const response = await fetch(url(path), {
       method,
+      credentials: 'include',
       headers: isForm || body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
       signal: controller.signal,
@@ -39,6 +42,13 @@ async function request(path, { method = 'GET', body, timeoutMs = 120000 } = {}) 
     }
 
     if (!response.ok) {
+      if (
+        response.status === 401 &&
+        !String(path).startsWith('/api/auth/') &&
+        typeof window !== 'undefined'
+      ) {
+        window.dispatchEvent(new CustomEvent('velcaphash:unauthorized'));
+      }
       const message =
         (typeof data?.error === 'string' && data.error) ||
         data?.error?.message ||
@@ -78,6 +88,68 @@ async function request(path, { method = 'GET', body, timeoutMs = 120000 } = {}) 
 }
 
 export const api = {
+  authConfig() {
+    return request('/api/auth/config', { timeoutMs: 20000 });
+  },
+  me() {
+    return request('/api/auth/me', { timeoutMs: 20000 });
+  },
+  login(payload) {
+    return request('/api/auth/login', { method: 'POST', body: payload, timeoutMs: 30000 });
+  },
+  register(payload) {
+    return request('/api/auth/register', { method: 'POST', body: payload, timeoutMs: 30000 });
+  },
+  logout() {
+    return request('/api/auth/logout', { method: 'POST', timeoutMs: 20000 });
+  },
+  changePassword(payload) {
+    return request('/api/auth/password', { method: 'POST', body: payload, timeoutMs: 30000 });
+  },
+  vaultList() {
+    return request('/api/vault', { timeoutMs: 30000 });
+  },
+  vaultAdd(item) {
+    return request('/api/vault', { method: 'POST', body: { item }, timeoutMs: 30000 });
+  },
+  vaultImport(items) {
+    return request('/api/vault/import', { method: 'POST', body: { items }, timeoutMs: 60000 });
+  },
+  vaultDelete(id) {
+    return request(`/api/vault/${encodeURIComponent(id)}`, { method: 'DELETE', timeoutMs: 30000 });
+  },
+  vaultClear() {
+    return request('/api/vault', { method: 'DELETE', timeoutMs: 30000 });
+  },
+  adminUsers() {
+    return request('/api/admin/users', { timeoutMs: 30000 });
+  },
+  adminPatchUser(id, patch) {
+    return request(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: patch,
+      timeoutMs: 30000,
+    });
+  },
+  adminResetPassword(id, newPassword) {
+    return request(`/api/admin/users/${encodeURIComponent(id)}/password`, {
+      method: 'POST',
+      body: { newPassword },
+      timeoutMs: 30000,
+    });
+  },
+  adminInvites() {
+    return request('/api/admin/invites', { timeoutMs: 30000 });
+  },
+  adminCreateInvite(payload) {
+    return request('/api/admin/invites', { method: 'POST', body: payload, timeoutMs: 30000 });
+  },
+  adminDeleteInvite(code) {
+    return request(`/api/admin/invites/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+      timeoutMs: 30000,
+    });
+  },
   status() {
     return request('/api/status', { timeoutMs: 20000 });
   },

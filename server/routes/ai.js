@@ -24,6 +24,7 @@ import {
   trendsPrompt,
 } from '../prompts.js';
 import { collectVerifiedSignals } from '../social.js';
+import { requireQuota } from '../lib/quota.js';
 
 const MB = 1024 * 1024;
 const VIDEO_PLATFORMS = ['YouTube', 'Instagram', 'TikTok', 'YouTube Shorts', 'Facebook', 'Reddit'];
@@ -469,8 +470,10 @@ async function generateThumbnail({ fields, file, providers, config }) {
   };
 }
 
-export function createAiRouter({ config, providers, limiters }) {
+export function createAiRouter({ config, providers, limiters, db }) {
   const router = Router();
+  const textQuota = requireQuota({ db, config, kind: 'text' });
+  const imageQuota = requireQuota({ db, config, kind: 'image' });
   const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: config.limits.maxImageUploadMb * MB, files: 1 },
@@ -486,6 +489,7 @@ export function createAiRouter({ config, providers, limiters }) {
   router.post(
     '/creator-ideas',
     limiters.ai,
+    textQuota,
     wrap(async (req, res) => {
       const body = req.body || {};
       const niche = readString(body.niche, 'niche', { required: true, max: 160 });
@@ -517,6 +521,7 @@ export function createAiRouter({ config, providers, limiters }) {
   router.post(
     '/story-generate',
     limiters.ai,
+    textQuota,
     wrap(async (req, res) => {
       const body = req.body || {};
       const idea = readString(body.idea || body.topic, 'idea', { required: true, max: 5000 });
@@ -548,6 +553,7 @@ export function createAiRouter({ config, providers, limiters }) {
   router.post(
     '/storyfinder-topics',
     limiters.ai,
+    textQuota,
     wrap(async (req, res) => {
       const body = req.body || {};
       const niche = readString(body.niche, 'niche', { required: true, max: 160 });
@@ -577,6 +583,7 @@ export function createAiRouter({ config, providers, limiters }) {
   router.post(
     '/storyfinder-ideas',
     limiters.ai,
+    textQuota,
     wrap(async (req, res) => {
       const body = req.body || {};
       const niche = readString(body.niche, 'niche', { required: true, max: 160 });
@@ -607,6 +614,7 @@ export function createAiRouter({ config, providers, limiters }) {
   router.post(
     '/storyfinder-social-trends',
     limiters.ai,
+    textQuota,
     wrap(async (req, res) => {
       const body = req.body || {};
       const niche = readString(body.niche, 'niche', { required: true, max: 160 });
@@ -692,6 +700,7 @@ export function createAiRouter({ config, providers, limiters }) {
   router.post(
     '/optimize',
     limiters.ai,
+    textQuota,
     wrap(async (req, res) => {
       const body = req.body || {};
       const platform = readString(body.platform, 'platform', { max: 40, fallback: 'Instagram' });
@@ -739,6 +748,7 @@ export function createAiRouter({ config, providers, limiters }) {
   router.post(
     '/thumbnail-generate',
     limiters.image,
+    imageQuota,
     upload.single('reference'),
     wrap(async (req, res) => {
       const result = await generateThumbnail({
@@ -755,6 +765,7 @@ export function createAiRouter({ config, providers, limiters }) {
   router.post(
     '/generate-image',
     limiters.image,
+    imageQuota,
     upload.single('reference'),
     wrap(async (req, res) => {
       const fields = req.body || {};

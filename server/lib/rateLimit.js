@@ -31,6 +31,10 @@ export function createRateLimiters(config) {
       windowMs: 15 * 60 * 1000,
       limit: config.limits.generalRateMax,
     }),
+    auth: limiter({
+      windowMs: config.limits.authRateWindowMinutes * 60 * 1000,
+      limit: config.limits.authRateMax,
+    }),
     ai: limiter({
       windowMs: config.limits.aiRateWindowMinutes * 60 * 1000,
       limit: config.limits.aiRateMax,

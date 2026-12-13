@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Icon } from './ui.jsx';
+import { Button, ErrorBanner, Icon, Modal } from './ui.jsx';
 
 export const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'home', short: 'Home' },
@@ -9,6 +9,7 @@ export const NAV_ITEMS = [
   { id: 'thumbnails', label: 'Thumbnail Studio', icon: 'image', short: 'Studio' },
   { id: 'vault', label: 'Ideas Vault', icon: 'bookmark', short: 'Vault' },
   { id: 'setup', label: 'AI Setup', icon: 'settings', short: 'Setup' },
+  { id: 'team', label: 'Team', icon: 'users', short: 'Team', adminOnly: true },
 ];
 
 const BOTTOM_ITEMS = ['dashboard', 'viral', 'story', 'reel', 'thumbnails'];
@@ -22,9 +23,58 @@ function statusLabel(status) {
   return { label: 'Checking AI', tone: 'neutral' };
 }
 
-export function Layout({ page, navigate, vaultCount, status, children }) {
+function initialsFor(user) {
+  const source = user?.name || user?.email || '?';
+  return source
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('') || '?';
+}
+
+export function Layout({
+  page,
+  navigate,
+  vaultCount,
+  status,
+  user,
+  usage,
+  authRequired = true,
+  onLogout,
+  onChangePassword,
+  children,
+}) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [passwordForm, setPasswordForm] = useState({ current: '', next: '', confirm: '' });
+  const [passwordError, setPasswordError] = useState('');
+  const [passwordBusy, setPasswordBusy] = useState(false);
   const state = statusLabel(status);
+  const isAdmin = user?.role === 'admin';
+  const visibleNav = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
+
+  async function submitPassword(event) {
+    event.preventDefault();
+    setPasswordError('');
+    if (passwordForm.next !== passwordForm.confirm) {
+      setPasswordError('The new passwords do not match.');
+      return;
+    }
+    setPasswordBusy(true);
+    try {
+      await onChangePassword({
+        currentPassword: passwordForm.current,
+        newPassword: passwordForm.next,
+      });
+      setPasswordForm({ current: '', next: '', confirm: '' });
+      setPasswordOpen(false);
+    } catch (error) {
+      setPasswordError(error?.message || 'Password could not be changed.');
+    } finally {
+      setPasswordBusy(false);
+    }
+  }
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -47,7 +97,7 @@ export function Layout({ page, navigate, vaultCount, status, children }) {
   function NavList({ compact = false }) {
     return (
       <nav className="side-nav" aria-label="Primary">
-        {NAV_ITEMS.map((item) => (
+        {visibleNav.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -95,6 +145,33 @@ export function Layout({ page, navigate, vaultCount, status, children }) {
         <div className="sidebar-rule" />
         <NavList />
         <div className="sidebar-foot">
+          {user ? (
+            <div className="account-card">
+              <span className="account-avatar" aria-hidden="true">
+                {initialsFor(user)}
+              </span>
+              <span className="account-meta">
+                <strong>{user.name}</strong>
+                <small>{user.email}</small>
+                <small className="account-usage">
+                  {user.role === 'admin' ? 'Administrator' : 'Member'}
+                  {authRequired
+                    ? ` · Today ${usage?.text ?? 0}/${usage?.limits?.text ?? '–'} text, ${usage?.image ?? 0}/${usage?.limits?.image ?? '–'} images`
+                    : ' · Local mode'}
+                </small>
+              </span>
+            </div>
+          ) : null}
+          {authRequired && user ? (
+            <div className="account-actions">
+              <Button variant="ghost" size="sm" icon="key" onClick={() => setPasswordOpen(true)}>
+                Password
+              </Button>
+              <Button variant="ghost" size="sm" icon="logout" onClick={onLogout}>
+                Sign out
+              </Button>
+            </div>
+          ) : null}
           <button type="button" className={`ai-status-card ${state.tone}`} onClick={() => navigate('setup')}>
             <span className="status-dot" />
             <span>
@@ -107,7 +184,7 @@ export function Layout({ page, navigate, vaultCount, status, children }) {
             </span>
             <Icon name="arrow" size={14} />
           </button>
-          <p className="sidebar-version">v2.0 · No API keys in the browser</p>
+          <p className="sidebar-version">v2.1 · No API keys in the browser</p>
         </div>
       </aside>
 
@@ -197,11 +274,94 @@ export function Layout({ page, navigate, vaultCount, status, children }) {
                 <span className="status-dot" />
                 <span>{state.label}</span>
               </div>
+              {user ? (
+                <p className="drawer-account">
+                  {user.name} · {user.email}
+                </p>
+              ) : null}
+              {authRequired && user ? (
+                <div className="account-actions">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon="key"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      setPasswordOpen(true);
+                    }}
+                  >
+                    Password
+                  </Button>
+                  <Button variant="ghost" size="sm" icon="logout" onClick={onLogout}>
+                    Sign out
+                  </Button>
+                </div>
+              ) : null}
               <p>API keys stay on your server. This app never publishes for you.</p>
             </div>
           </div>
         </div>
       ) : null}
+
+      <Modal
+        open={passwordOpen}
+        title="Change password"
+        description="Your other sessions will be signed out."
+        onClose={() => setPasswordOpen(false)}
+      >
+        <form onSubmit={submitPassword} className="modal-body">
+          <ErrorBanner message={passwordError} onDismiss={() => setPasswordError('')} />
+          <label className="field">
+            <span>
+              Current password <em>*</em>
+            </span>
+            <input
+              type="password"
+              value={passwordForm.current}
+              onChange={(event) => setPasswordForm({ ...passwordForm, current: event.target.value })}
+              autoComplete="current-password"
+              required
+            />
+          </label>
+          <label className="field">
+            <span>
+              New password <em>*</em>
+            </span>
+            <input
+              type="password"
+              value={passwordForm.next}
+              onChange={(event) => setPasswordForm({ ...passwordForm, next: event.target.value })}
+              autoComplete="new-password"
+              minLength={10}
+              maxLength={200}
+              placeholder="At least 10 characters"
+              required
+            />
+          </label>
+          <label className="field">
+            <span>
+              Confirm new password <em>*</em>
+            </span>
+            <input
+              type="password"
+              value={passwordForm.confirm}
+              onChange={(event) => setPasswordForm({ ...passwordForm, confirm: event.target.value })}
+              autoComplete="new-password"
+              minLength={10}
+              maxLength={200}
+              required
+            />
+          </label>
+          <div className="modal-actions">
+            <Button variant="secondary" onClick={() => setPasswordOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" icon="key" loading={passwordBusy}>
+              Change password
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

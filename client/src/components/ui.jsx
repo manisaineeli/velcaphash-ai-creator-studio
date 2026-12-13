@@ -142,6 +142,19 @@ const ICONS = {
       <path d="m11 12 9-9M17 6l3 3M14 9l3 3" />
     </>
   ),
+  users: (
+    <>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5" />
+      <path d="M16 5.2a3.5 3.5 0 0 1 0 6.1M17.5 15.2c2 .6 3.4 2.2 4 4.8" />
+    </>
+  ),
+  logout: (
+    <>
+      <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" />
+      <path d="M10 16l4-4-4-4M14 12H3" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 18, className = '', strokeWidth = 1.8 }) {

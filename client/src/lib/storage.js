@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, errorMessage } from './api.js';
 
 export const VAULT_KEY = 'velcaphash.vault.v2';
 export const STATS_KEY = 'velcaphash.stats.v1';
@@ -62,7 +63,7 @@ function normalizeItem(raw, fallbackType = 'idea') {
     ? new Date(raw.createdAt).toISOString()
     : new Date().toISOString();
   return {
-    id: typeof raw.id === 'string' && raw.id ? raw.id : uid(),
+    id: typeof raw.id === 'string' && raw.id ? clean(raw.id, 120) : uid(),
     type,
     title,
     summary: clean(raw.summary || raw.why || raw.angle || raw.description || raw.hook || '', 1200),
@@ -100,18 +101,25 @@ function dedupe(items) {
   });
 }
 
-export function readVault() {
+function normalizeList(list) {
+  if (!Array.isArray(list)) return [];
+  return dedupe(list.map((item) => normalizeItem(item)).filter(Boolean)).slice(
+    0,
+    MAX_VAULT_ITEMS,
+  );
+}
+
+// Ideas stored by the pre-account version of the app in this browser. They are
+// never uploaded automatically: the vault page offers an explicit "import into
+// my account" action, so one person's browser leftovers cannot silently land
+// in another person's account on a shared device.
+export function readLocalLegacyItems() {
   if (typeof window === 'undefined') return [];
   const current = readStorage(VAULT_KEY);
   if (current && Array.isArray(current.items)) {
-    return dedupe(current.items.map((item) => normalizeItem(item)).filter(Boolean)).slice(
-      0,
-      MAX_VAULT_ITEMS,
-    );
+    return normalizeList(current.items);
   }
 
-  // One-time migration from legacy localStorage keys. The original keys are
-  // left untouched so an older version of the app can still read them.
   const migrated = [];
   for (const key of LEGACY_KEYS) {
     const legacy = readStorage(key);
@@ -126,6 +134,19 @@ export function readVault() {
     }
   }
   return dedupe(migrated).slice(0, MAX_VAULT_ITEMS);
+}
+
+export function clearLocalVault() {
+  try {
+    window.localStorage.removeItem(VAULT_KEY);
+  } catch {
+    // Storage may be unavailable; there is nothing else to clean up.
+  }
+}
+
+// Backwards-compatible alias for the old local-only read.
+export function readVault() {
+  return readLocalLegacyItems();
 }
 
 export function writeVault(items) {
@@ -177,50 +198,125 @@ export function parseImport(text) {
   return normalized;
 }
 
-export function useVault() {
-  const [items, setItems] = useState(() => readVault());
-  const [storageError, setStorageError] = useState(false);
+// Server-backed vault. The server is the source of truth per account; changes
+// are applied optimistically and rolled back with a sync error if the server
+// rejects them. Items are cleared whenever the signed-in user changes, so
+// accounts on a shared browser never see each other's ideas.
+export function useVault(userId) {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [syncError, setSyncError] = useState('');
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const currentUserRef = useRef(userId);
 
   useEffect(() => {
-    const ok = writeVault(items);
-    setStorageError(!ok);
-  }, [items]);
+    currentUserRef.current = userId;
+    setItems([]);
+    setSyncError('');
+    if (!userId) {
+      setLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setLoading(true);
+    api
+      .vaultList()
+      .then((data) => {
+        if (cancelled) return;
+        setItems(normalizeList(data.items));
+        setSyncError('');
+      })
+      .catch((error) => {
+        if (!cancelled) setSyncError(errorMessage(error));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, reloadNonce]);
 
-  function addItem(entry) {
+  const reload = useCallback(() => setReloadNonce((value) => value + 1), []);
+
+  const addItem = useCallback(async (entry) => {
     const item = normalizeItem({ ...entry, id: entry.id || uid() });
     if (!item) return null;
     setItems((current) => dedupe([item, ...current]).slice(0, MAX_VAULT_ITEMS));
-    return item;
-  }
-
-  function removeItem(id) {
-    setItems((current) => current.filter((item) => item.id !== id));
-  }
-
-  function importItems(imported) {
-    const existingIds = new Set(items.map((item) => item.id));
-    const existingSignatures = new Set(items.map(itemSignature));
-    const fresh = [];
-    for (const item of imported) {
-      const signature = itemSignature(item);
-      if (existingIds.has(item.id) || existingSignatures.has(signature)) continue;
-      existingIds.add(item.id);
-      existingSignatures.add(signature);
-      fresh.push(item);
+    try {
+      const saved = await api.vaultAdd(item);
+      const persisted = normalizeItem(saved?.item || item);
+      if (persisted) {
+        setItems((current) =>
+          dedupe(current.map((entryItem) => (entryItem.id === item.id ? persisted : entryItem))),
+        );
+      }
+      return persisted || item;
+    } catch (error) {
+      setItems((current) => current.filter((entryItem) => entryItem.id !== item.id));
+      setSyncError(errorMessage(error));
+      return null;
     }
-    setItems((current) => dedupe([...fresh, ...current]).slice(0, MAX_VAULT_ITEMS));
-    return fresh.length;
-  }
+  }, []);
 
-  function removeAll() {
+  const removeItem = useCallback(async (id) => {
+    let removed = null;
+    let removedIndex = -1;
+    setItems((current) => {
+      removedIndex = current.findIndex((entryItem) => entryItem.id === id);
+      removed = removedIndex >= 0 ? current[removedIndex] : null;
+      return current.filter((entryItem) => entryItem.id !== id);
+    });
+    try {
+      await api.vaultDelete(id);
+      return true;
+    } catch (error) {
+      if (removed) {
+        setItems((current) => {
+          const next = [...current];
+          next.splice(Math.min(removedIndex, next.length), 0, removed);
+          return next;
+        });
+      }
+      setSyncError(errorMessage(error));
+      return false;
+    }
+  }, []);
+
+  const importItems = useCallback(async (imported) => {
+    const data = await api.vaultImport(imported);
+    setItems(normalizeList(data.items));
+    setSyncError('');
+    return Number(data.added) || 0;
+  }, []);
+
+  const removeAll = useCallback(async () => {
+    const previous = items;
     setItems([]);
-  }
+    try {
+      await api.vaultClear();
+      return true;
+    } catch (error) {
+      setItems(previous);
+      setSyncError(errorMessage(error));
+      return false;
+    }
+  }, [items]);
 
-  return { items, addItem, removeItem, importItems, removeAll, storageError };
+  return { items, addItem, removeItem, importItems, removeAll, loading, syncError, reload };
 }
 
-export function readStats() {
-  const stored = readStorage(STATS_KEY);
+function statsKeyFor(userId) {
+  return userId ? `${STATS_KEY}:${userId}` : STATS_KEY;
+}
+
+export function readStats(userId) {
+  let stored = readStorage(statsKeyFor(userId));
+  if (!stored && userId) {
+    // One-time carry-over of the pre-account counters for the first account
+    // used on this browser after upgrading.
+    stored = readStorage(STATS_KEY);
+  }
   return {
     ideasGenerated: Number(stored?.ideasGenerated) || 0,
     scriptsGenerated: Number(stored?.scriptsGenerated) || 0,
@@ -229,11 +325,11 @@ export function readStats() {
   };
 }
 
-export function bumpStat(key, amount = 1) {
+export function bumpStat(key, userId) {
   try {
-    const stats = readStats();
-    stats[key] = (stats[key] || 0) + amount;
-    window.localStorage.setItem(STATS_KEY, JSON.stringify(stats));
+    const stats = readStats(userId);
+    stats[key] = (stats[key] || 0) + 1;
+    window.localStorage.setItem(statsKeyFor(userId), JSON.stringify(stats));
     return stats;
   } catch {
     return null;

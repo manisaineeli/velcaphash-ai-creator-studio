@@ -11,6 +11,9 @@ const server = app.listen(config.port, () => {
   const status = providers.status();
   console.log(`VelCapHash AI Creator Growth Studio listening on http://localhost:${config.port}`);
   console.log(
+    `Accounts: ${config.auth.required ? 'required' : 'DISABLED'} · database: ${config.auth.databaseFile}`,
+  );
+  console.log(
     `AI text: ${status.text.configured ? `${status.text.name} (${status.text.model})` : 'NOT CONFIGURED'}`,
   );
   console.log(
@@ -30,7 +33,14 @@ const server = app.listen(config.port, () => {
 
 function shutdown(signal) {
   console.log(`\n${signal} received. Closing server...`);
-  server.close(() => process.exit(0));
+  server.close(() => {
+    try {
+      app.locals.db?.close();
+    } catch {
+      // The database may already be closed during a test shutdown.
+    }
+    process.exit(0);
+  });
   setTimeout(() => process.exit(1), 10_000).unref();
 }
 

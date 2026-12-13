@@ -1,15 +1,20 @@
 import { useMemo, useRef, useState } from 'react';
 import { useStudio } from '../lib/context.js';
 import { downloadBlob } from '../lib/media.js';
-import { exportVault, parseImport } from '../lib/storage.js';
 import {
-  Badge,
+  clearLocalVault,
+  exportVault,
+  parseImport,
+  readLocalLegacyItems,
+} from '../lib/storage.js';
+import {
   Button,
   Card,
   CopyButton,
   EmptyState,
   ErrorBanner,
   Icon,
+  LoadingPanel,
   Modal,
   Notice,
   SectionHeader,
@@ -54,6 +59,9 @@ export function IdeasVault() {
   const [importError, setImportError] = useState('');
   const [pendingDelete, setPendingDelete] = useState(null);
   const [expanded, setExpanded] = useState(null);
+  const [legacyItems, setLegacyItems] = useState(() => readLocalLegacyItems());
+  const [legacyDismissed, setLegacyDismissed] = useState(false);
+  const [legacyBusy, setLegacyBusy] = useState(false);
 
   const counts = useMemo(() => {
     const result = { all: vault.items.length };
@@ -70,14 +78,14 @@ export function IdeasVault() {
     });
   }, [vault.items, filter, query]);
 
-  function addCustom(event) {
+  async function addCustom(event) {
     event.preventDefault();
     if (!custom.title.trim()) {
       setCustomError('Add a title for your idea.');
       return;
     }
     setCustomError('');
-    vault.addItem({
+    const item = await vault.addItem({
       type: 'custom',
       title: custom.title.trim(),
       summary: custom.note.trim().slice(0, 1200),
@@ -85,15 +93,41 @@ export function IdeasVault() {
       payload: { title: custom.title.trim(), note: custom.note.trim() },
       source: 'Added manually',
     });
-    setCustom({ title: '', note: '' });
-    notify('Custom idea saved to your vault');
+    if (item) {
+      setCustom({ title: '', note: '' });
+      notify('Custom idea saved to your vault');
+    } else {
+      notify('That idea could not be saved. Check the sync message above.', 'error');
+    }
   }
 
-  function confirmDelete() {
+  async function confirmDelete() {
     if (!pendingDelete) return;
-    vault.removeItem(pendingDelete.id);
-    notify(`Deleted “${pendingDelete.title}”`, 'info');
+    const title = pendingDelete.title;
     setPendingDelete(null);
+    const ok = await vault.removeItem(pendingDelete.id);
+    notify(ok ? `Deleted “${title}”` : 'Delete failed — the item was restored.', ok ? 'info' : 'error');
+  }
+
+  async function importLegacy() {
+    if (!legacyItems.length) return;
+    setLegacyBusy(true);
+    setImportError('');
+    try {
+      const added = await vault.importItems(legacyItems);
+      clearLocalVault();
+      setLegacyItems([]);
+      notify(
+        added
+          ? `${added} idea${added === 1 ? '' : 's'} imported into your account`
+          : 'Those ideas are already in your account',
+        'success',
+      );
+    } catch (error) {
+      setImportError(error.message || 'The browser ideas could not be imported.');
+    } finally {
+      setLegacyBusy(false);
+    }
   }
 
   function exportAll() {
@@ -115,7 +149,7 @@ export function IdeasVault() {
     try {
       const text = await file.text();
       const parsed = parseImport(text);
-      const added = vault.importItems(parsed);
+      const added = await vault.importItems(parsed);
       notify(added ? `${added} idea${added === 1 ? '' : 's'} imported` : 'No new ideas to import (duplicates skipped)', added ? 'success' : 'info');
     } catch (error) {
       setImportError(error.message || 'The import file could not be read.');
@@ -139,7 +173,7 @@ export function IdeasVault() {
       <SectionHeader
         eyebrow="YOUR LIBRARY"
         title="Ideas Vault"
-        description="Save AI ideas and scripts, add your own, and send anything straight into Script Studio. Stored in this browser with JSON export and import."
+        description="Save AI ideas and scripts, add your own, and send anything straight into Script Studio. Synced to your account on the server, with JSON export and import."
         actions={
           <div className="header-action-group">
             <Button variant="secondary" size="sm" icon="download" onClick={exportAll} disabled={!vault.items.length}>
@@ -164,10 +198,29 @@ export function IdeasVault() {
         }
       />
 
-      {vault.storageError ? (
-        <Notice tone="warning" title="Browser storage is unavailable" icon="alert">
-          This browser is blocking localStorage (private mode or storage restrictions). You can still use
-          the session, but items may not persist after closing the tab. Export before leaving.
+      {vault.syncError ? (
+        <Notice tone="warning" title="Vault sync problem" icon="alert">
+          {vault.syncError} Your most recent change may not have been saved on the server.{' '}
+          <Button variant="ghost" size="sm" icon="refresh" onClick={vault.reload}>
+            Retry sync
+          </Button>
+        </Notice>
+      ) : null}
+
+      {legacyItems.length && !legacyDismissed ? (
+        <Notice tone="info" title="Older ideas found in this browser" icon="bookmark">
+          This browser still holds {legacyItems.length} idea{legacyItems.length === 1 ? '' : 's'} from
+          before accounts existed. Importing copies them into{' '}
+          <strong>your signed-in account only</strong> and removes the browser copies. Nothing is
+          uploaded until you press the button.{' '}
+          <span className="legacy-actions">
+            <Button variant="secondary" size="sm" icon="upload" loading={legacyBusy} onClick={importLegacy}>
+              Import into my account
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setLegacyDismissed(true)}>
+              Not now
+            </Button>
+          </span>
         </Notice>
       ) : null}
 
@@ -206,7 +259,9 @@ export function IdeasVault() {
 
       <div className="vault-layout">
         <div className="vault-list">
-          {filtered.length ? (
+          {vault.loading && !vault.items.length ? (
+            <LoadingPanel title="Loading your vault…" description="Syncing your saved ideas." />
+          ) : filtered.length ? (
             filtered.map((item) => (
               <Card className="vault-item" key={item.id}>
                 <div className="vault-item-head">
@@ -297,15 +352,15 @@ export function IdeasVault() {
           <div className="vault-info">
             <div>
               <Icon name="shield" size={16} />
-              <span>Data stays in this browser. Readable by this site only.</span>
+              <span>Saved to your account on the server. Only you can see your vault.</span>
             </div>
             <div>
               <Icon name="download" size={16} />
-              <span>Export a JSON file before clearing browser data.</span>
+              <span>Export a JSON backup before deleting items.</span>
             </div>
             <div>
               <Icon name="refresh" size={16} />
-              <span>Legacy local-storage ideas are migrated automatically.</span>
+              <span>Sign in on any device to pick up the same vault.</span>
             </div>
           </div>
         </Card>
@@ -314,7 +369,7 @@ export function IdeasVault() {
       <Modal
         open={Boolean(pendingDelete)}
         title="Delete this saved item?"
-        description="This removes it from your browser vault. Export first if you might need it later."
+        description="This removes it from your account vault on every device. Export first if you might need it later."
         onClose={() => setPendingDelete(null)}
       >
         {pendingDelete ? (

@@ -41,12 +41,15 @@ clear setup error.
 
 ```text
 Browser (React/Vite)
-  ├─ local Ideas Vault (localStorage, export/import)
+  ├─ sign-in screen + account menu (httpOnly session cookie)
+  ├─ Ideas Vault synced to the signed-in account (JSON export/import)
   ├─ image preview, centre-crop and PNG/JPG download
   └─ video frame sampling (canvas, local only)
-          │  JSON / multipart HTTPS
+          │  JSON / multipart HTTPS + session cookie
           ▼
-Express API (Node)
+Express API (Node >= 24)
+  ├─ accounts: scrypt passwords, hashed session tokens, invite-only registration,
+  │   per-user + global daily AI quotas, admin team/invite management (SQLite)
   ├─ validation, rate limiting, CORS, Helmet, upload magic-byte checks
   ├─ AI provider adapters (server-only API keys)
   │    ├─ text: OpenAI-compatible | Anthropic | Gemini
@@ -67,7 +70,7 @@ Railway, Fly.io, a VPS or Docker. **GitHub Pages cannot host Express or protect 
 
 ## Requirements
 
-- Node.js **20 or newer** (22 LTS recommended; `.nvmrc` is included)
+- Node.js **24 or newer** (required for the built-in `node:sqlite` account store; `.nvmrc` is included)
 - npm
 - At least one AI provider key for generation (optional for browsing the UI)
 - Optional: YouTube/Reddit credentials for verified trend data
@@ -84,13 +87,20 @@ npm ci
 
 # 2. Create the server environment file
 cp .env.example .env
-# Edit .env and add at least one text key and one image key.
+# Edit .env: add at least one text key and one image key, plus the first
+# administrator (used once, on first boot with an empty database):
+#   ADMIN_EMAIL=you@example.com
+#   ADMIN_PASSWORD=at-least-10-characters
+# For throwaway local browsing without accounts, set AUTH_REQUIRED=0 instead.
 
 # 3. Run API on :8787 and Vite on :5173
 npm run dev
 ```
 
 Open <http://localhost:5173>. The Vite dev server proxies `/api` to `http://localhost:8787`.
+Sign in with the bootstrap admin, then use the **Team** page to create invite
+codes for your members (20+ accounts are fine — quotas below keep the shared
+provider key safe).
 
 Production-style local run:
 
@@ -215,7 +225,21 @@ All endpoints return JSON except the generated image, which is returned as base6
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/health` | Liveness + whether text/image providers are configured |
-| `GET` | `/api/status` | Provider names/models/capabilities, social sources, limits, languages/assets |
+| `GET` | `/api/status` | Provider names/models/capabilities, social sources, limits, languages/assets (public) |
+| `GET` | `/api/auth/config` | Whether sign-in is required (public) |
+| `POST` | `/api/auth/login` | Sign in with email + password; sets the session cookie |
+| `POST` | `/api/auth/register` | Create an account with an admin invite code |
+| `POST` | `/api/auth/logout` | End the session |
+| `GET` | `/api/auth/me` | Current user + today's usage/limits |
+| `POST` | `/api/auth/password` | Change own password (signed-in) |
+| `GET/POST` | `/api/vault` | List / add an item in the signed-in user's vault |
+| `POST` | `/api/vault/import` | Import up to 500 items into the caller's vault |
+| `DELETE` | `/api/vault/:id` · `/api/vault` | Delete one item / clear the caller's vault |
+| `GET` | `/api/admin/users` | Admin: all accounts with today's usage |
+| `PATCH` | `/api/admin/users/:id` | Admin: change role or disable/enable an account |
+| `POST` | `/api/admin/users/:id/password` | Admin: reset a member's password |
+| `GET/POST` | `/api/admin/invites` | Admin: list / create invite codes |
+| `DELETE` | `/api/admin/invites/:code` | Admin: delete an invite code |
 | `POST` | `/api/creator-ideas` | Viral Finder ideas (`niche`, `platform`, `audience`, `language`, `count`) |
 | `POST` | `/api/story-generate` | Script, scenes, narration, CTA, hashtags and SEO |
 | `POST` | `/api/storyfinder-topics` | Topic Finder (`count` default 8) |
@@ -271,23 +295,33 @@ data exists, the endpoint still returns the retrieved sources with a visible war
 - Per-IP rate limits protect general, text and image routes.
 - Provider errors are sanitized; stack traces are logged server-side but never returned.
 - React renders all AI text as text (no `dangerouslySetInnerHTML`).
-- The app has **no authentication**. AI endpoints are public to anyone who can reach the site, apart
-  from rate limits. For a high-traffic public launch, put authentication or a server-side access gate
-  in front of it.
+- **Accounts are required by default** (`AUTH_REQUIRED=1`): invite-only registration, scrypt-hashed
+  passwords, hashed session tokens in `httpOnly` cookies, and per-user + global daily AI quotas so
+  one member cannot drain the shared provider key. The first administrator is bootstrapped from
+  `ADMIN_EMAIL`/`ADMIN_PASSWORD` on first boot. `AUTH_REQUIRED=0` (single local account) is for
+  development/tests only — never production.
 
 ---
 
 ## Data, privacy and the Ideas Vault
 
-The vault is stored in this browser under `velcaphash.vault.v2`. It is not uploaded to the server.
-That means:
+Accounts, sessions, invites, usage events and vault items live in one SQLite file
+(`DATA_DIR/velcaphash.sqlite`, default `./data/`). **Point `DATA_DIR` at persistent storage**
+in production (Railway volume, Render disk, VPS folder) or accounts reset on redeploy.
 
-- Clearing site data or switching browsers/origins removes the visible vault.
-- GitHub Pages and a local dev server have different origins, so they have separate vaults.
-- Use **Export JSON** before clearing browser data or changing deployment origin.
-- Imports are capped at 5MB / 500 items. Export is capped at 500 items.
-- Legacy keys (`velcaphash-ideas`, `velcaphash_ideas`, `velcaphashIdeas`, `vc_ideas_vault`,
-  `ideasVault`, `velocityhash.ideas`) are migrated automatically and left untouched.
+The vault is **server-synced per account**: sign in on any device and the same Ideas Vault is
+there. Only the signed-in owner can read or delete their items (enforced by `user_id` on every
+query and covered by tests). Changes are optimistic in the UI and rolled back with a sync error
+if the server rejects them.
+
+Pre-account browser vaults are handled safely:
+
+- Ideas from the old local-only version (`velcaphash.vault.v2` and legacy keys `velcaphash-ideas`,
+  `velcaphash_ideas`, `velcaphashIdeas`, `vc_ideas_vault`, `ideasVault`, `velocityhash.ideas`) are
+  **never uploaded automatically**. The Vault page offers an explicit “Import into my account”
+  button, so one person's leftovers on a shared browser cannot silently land in another account.
+- After a successful import the browser copies are removed.
+- Imports are capped at 500 items (file ≤ 5MB in the UI). Export is capped at 500 items.
 - Identical copies are skipped; two saves with the same title but different notes are both kept.
 
 AI requests send only the fields visible in the form (brief, transcript, sampled frames, reference
@@ -305,17 +339,20 @@ npm test
 npm run build
 ```
 
-Verified on **2026-12-13** (Node 26.13.1 in the build environment, compatible with Node 20+):
+Verified on **2026-12-13** (Node 26.13.1 in the build environment):
 
-- **26 tests passed, 0 failed** in ~3.3s
-- Production Vite build succeeded: ~339 kB JS, ~52.8 kB CSS (gzip ~101 kB / ~11 kB)
-- Production server smoke tests: `/api/health` 200, `/api/status` 200 with no secrets, built
-  frontend served at `/`, unknown API endpoint returned JSON 404
+- **36 tests passed, 0 failed** in ~3.2s
+- Production Vite build succeeded
+- Production smoke test with a real on-disk database: bootstrap admin created, bad login 401,
+  good login + `/api/auth/me` 200, unauthenticated AI call 401, vault add/list persisted across
+  a server restart, admin users/invites endpoints 200
 
 The tests cover all seven AI endpoints, missing-provider setup errors, validation, same-origin and
 allow-list CORS, preflight handling, rate-limit responses, invalid provider keys, quota errors not
-being retried, transient 5xx retry, thumbnail generation/legacy alias, static serving and vault
-export/import/migration.
+being retried, transient 5xx retry, thumbnail generation/legacy alias, static serving, vault
+export/import/migration, and the multi-user flows: invite registration, duplicate-email and
+bad-invite rejection, vault isolation between accounts, admin-only endpoints, per-user daily
+quotas, disable/reset revoking sessions, password change, logout and self-lockout protection.
 
 **Not tested here:** calls to real OpenAI/Anthropic/Gemini/Stability accounts (no credentials in the
 build environment), real browser click-through or screenshot testing (no browser automation), actual
@@ -333,12 +370,16 @@ build. Those require the target environment and provider keys; see “Known limi
 1. Push this project to GitHub.
 2. In Render: **New → Blueprint**, select the repository. Render reads `render.yaml`.
 3. Fill the prompted secrets: at minimum `OPENAI_API_KEY` (text + image) or a text key plus
-   `GEMINI_API_KEY`/`STABILITY_API_KEY` for images.
+   `GEMINI_API_KEY`/`STABILITY_API_KEY` for images, and `ADMIN_EMAIL` + `ADMIN_PASSWORD`
+   (10+ characters) for the first administrator account.
 4. Leave `ALLOWED_ORIGINS` blank for this single-origin setup.
-5. Deploy and open `https://<service>.onrender.com`.
+5. Deploy and open `https://<service>.onrender.com`, sign in as the bootstrap admin, and create
+   invite codes from the **Team** page.
 
 Render runs `npm ci --include=dev && npm run build` then `npm start`; `/api/health` is the health check.
-The free plan may spin down when idle, so the first request can be slow.
+The free plan may spin down when idle, so the first request can be slow. **Persistent accounts need
+persistent storage:** on a paid Render plan add a disk and set `DATA_DIR` to its mount path;
+without it the SQLite file (accounts, invites, vaults) resets on redeploy/restart.
 
 ### Option A2 — Railway (Docker)
 
@@ -346,8 +387,11 @@ The free plan may spin down when idle, so the first request can be slow.
 
 1. Create a Railway project from the repository, or run `railway init` and `railway up`.
 2. Set `NODE_ENV=production` and `TRUST_PROXY=1` (Railway terminates TLS).
-3. Add the AI/research keys from `.env.example` in the service variables.
-4. Generate a public domain under **Settings → Networking**.
+3. Add the AI/research keys from `.env.example` in the service variables, including
+   `ADMIN_EMAIL` + `ADMIN_PASSWORD` for the first administrator.
+4. Add a **volume** mounted at `/app/data` (the Dockerfile's `DATA_DIR`) so accounts and vaults
+   survive redeploys.
+5. Generate a public domain under **Settings → Networking**.
 
 The container builds the frontend and serves it from the same Express origin, so
 `ALLOWED_ORIGINS` is not needed.

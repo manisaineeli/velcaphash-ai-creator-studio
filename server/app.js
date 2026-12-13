@@ -7,9 +7,15 @@ import { fileURLToPath } from 'node:url';
 import { AppError, ProviderError, mapProviderError } from './lib/errors.js';
 import { createRateLimiters } from './lib/rateLimit.js';
 import { createProviders } from './ai/index.js';
+import { createDatabase } from './db.js';
+import { ensureAdmin } from './lib/bootstrap.js';
+import { requireAuth } from './lib/session.js';
+import { createAuthRouter } from './routes/auth.js';
+import { createAdminRouter } from './routes/admin.js';
 import { createAiRouter } from './routes/ai.js';
 import { createTrendsRouter } from './routes/trends.js';
 import { createMetaRouter } from './routes/meta.js';
+import { createVaultRouter } from './routes/vault.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.resolve(__dirname, '../client/dist');
@@ -29,8 +35,9 @@ function createCorsMiddleware(config) {
   return cors((req, callback) => {
     const origin = req.headers.origin;
     const options = {
-      methods: ['GET', 'POST', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+      credentials: true,
       maxAge: 86400,
       origin: false,
     };
@@ -67,6 +74,20 @@ export function createApp({ config, providers = createProviders(config) }) {
   if (!config) throw new Error('createApp requires a config object.');
   const app = express();
   const limiters = createRateLimiters(config);
+  const db = createDatabase(config);
+  const admin = ensureAdmin(db, config);
+  app.locals.db = db;
+
+  if (config.auth.required) {
+    if (admin.created) {
+      console.log(`[velcaphash] Bootstrap administrator created: ${admin.user.email}`);
+    } else if (db.countUsers() === 0) {
+      console.error(
+        `[velcaphash] No accounts exist and admin bootstrap was skipped (${admin.reason}). ` +
+          'Set ADMIN_EMAIL and ADMIN_PASSWORD (10+ characters), then restart.',
+      );
+    }
+  }
 
   if (config.trustProxy) app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -104,7 +125,7 @@ export function createApp({ config, providers = createProviders(config) }) {
     res.json({
       ok: true,
       service: 'VelCapHash AI Creator Growth Studio',
-      version: '2.0.0',
+      version: '2.1.0',
       uptimeSeconds: Math.round(process.uptime()),
       ai: {
         textConfigured: status.text.configured,
@@ -114,9 +135,15 @@ export function createApp({ config, providers = createProviders(config) }) {
   });
 
   app.use('/api', limiters.general);
+  // Authentication and configuration are public. Everything below this line
+  // requires a signed-in account when AUTH_REQUIRED is enabled (the default).
+  app.use('/api/auth', createAuthRouter({ config, db, limiters }));
   app.use('/api', createMetaRouter({ config, providers }));
-  app.use('/api', createAiRouter({ config, providers, limiters }));
+  app.use('/api', requireAuth({ db, config }));
+  app.use('/api', createAiRouter({ config, providers, limiters, db }));
   app.use('/api/trends', createTrendsRouter({ config, limiters }));
+  app.use('/api/vault', createVaultRouter({ config, db }));
+  app.use('/api/admin', createAdminRouter({ config, db }));
 
   app.use('/api', (req, res, next) => {
     next(new AppError(404, 'not_found', 'API endpoint not found.'));

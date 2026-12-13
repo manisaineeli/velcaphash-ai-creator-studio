@@ -158,6 +158,11 @@ function makeConfig(overrides = {}) {
   return loadConfig({
     NODE_ENV: 'test',
     PORT: '0',
+    // These are the pre-account API tests: run as the single local account
+    // against an in-memory database. server/test/auth.test.js covers the
+    // signed-in multi-user flows.
+    AUTH_REQUIRED: '0',
+    DATABASE_FILE: ':memory:',
     OPENAI_API_KEY: 'test-key',
     OPENAI_BASE_URL: `${mockBase}/v1`,
     TEXT_PROVIDER: 'openai',
@@ -185,11 +190,16 @@ async function startTestApp(overrides = {}) {
   const providers = createProviders(config);
   const app = createApp({ config, providers });
   const instance = await listen(app);
-  return { ...instance, config, providers };
+  return { ...instance, app, config, providers };
 }
 
 async function stopTestApp(instance) {
   await new Promise((resolve) => instance.server.close(resolve));
+  try {
+    instance.app?.locals?.db?.close();
+  } catch {
+    // Already closed.
+  }
 }
 
 async function request(base, path, options = {}) {
@@ -222,7 +232,7 @@ before(async () => {
 });
 
 after(async () => {
-  await new Promise((resolve) => mainServer.close(resolve));
+  await stopTestApp(mainApp);
   await new Promise((resolve) => mockServer.close(resolve));
 });
 

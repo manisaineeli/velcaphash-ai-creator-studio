@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 const DEFAULT_TEXT_MODELS = {
   openai: 'gpt-4o-mini',
   anthropic: 'claude-sonnet-4-20250514',
@@ -33,12 +35,35 @@ export function loadConfig(env = process.env) {
   const openaiBaseUrl = baseUrl(env.OPENAI_BASE_URL, 'https://api.openai.com/v1');
   const explicitText = String(env.TEXT_PROVIDER || 'auto').toLowerCase();
   const explicitImage = String(env.IMAGE_PROVIDER || 'auto').toLowerCase();
+  const nodeEnv = env.NODE_ENV || 'development';
+  const dataDir = env.DATA_DIR || 'data';
+  const databaseFile =
+    env.DATABASE_FILE || path.resolve(process.cwd(), dataDir, 'velcaphash.sqlite');
 
   return {
     port: integer(env.PORT, 8787, { min: 1, max: 65535 }),
-    nodeEnv: env.NODE_ENV || 'development',
+    nodeEnv,
     trustProxy: env.TRUST_PROXY === '1' || env.TRUST_PROXY === 'true',
     allowedOrigins: csv(env.ALLOWED_ORIGINS).map(normalizeOrigin),
+    auth: {
+      required: env.AUTH_REQUIRED !== '0',
+      databaseFile,
+      dataDir,
+      sessionDays: integer(env.SESSION_DAYS, 30, { min: 1, max: 365 }),
+      cookieSecure:
+        env.COOKIE_SECURE === '1' || (env.COOKIE_SECURE !== '0' && nodeEnv === 'production'),
+      cookieSameSite: ['lax', 'strict', 'none'].includes(String(env.COOKIE_SAMESITE || '').toLowerCase())
+        ? String(env.COOKIE_SAMESITE).toLowerCase()
+        : 'lax',
+      adminEmail: String(env.ADMIN_EMAIL || '').trim().toLowerCase(),
+      adminPassword: String(env.ADMIN_PASSWORD || ''),
+      adminName: String(env.ADMIN_NAME || 'Studio Admin').trim().slice(0, 80),
+      inviteDays: integer(env.INVITE_DAYS, 7, { min: 1, max: 30 }),
+      userTextDailyLimit: integer(env.USER_TEXT_DAILY_LIMIT, 100, { min: 1, max: 10000 }),
+      userImageDailyLimit: integer(env.USER_IMAGE_DAILY_LIMIT, 20, { min: 1, max: 5000 }),
+      globalTextDailyLimit: integer(env.GLOBAL_TEXT_DAILY_LIMIT, 2000, { min: 1, max: 100000 }),
+      globalImageDailyLimit: integer(env.GLOBAL_IMAGE_DAILY_LIMIT, 200, { min: 1, max: 10000 }),
+    },
     ai: {
       textProvider: explicitText,
       imageProvider: explicitImage,
@@ -86,6 +111,8 @@ export function loadConfig(env = process.env) {
     },
     limits: {
       generalRateMax: integer(env.GENERAL_RATE_MAX, 300, { min: 10, max: 10000 }),
+      authRateWindowMinutes: integer(env.AUTH_RATE_WINDOW_MINUTES, 15, { min: 1, max: 1440 }),
+      authRateMax: integer(env.AUTH_RATE_MAX, 20, { min: 1, max: 200 }),
       aiRateWindowMinutes: integer(env.AI_RATE_WINDOW_MINUTES, 10, { min: 1, max: 1440 }),
       aiRateMax: integer(env.AI_RATE_MAX, 40, { min: 1, max: 1000 }),
       imageRateWindowMinutes: integer(env.IMAGE_RATE_WINDOW_MINUTES, 60, { min: 1, max: 1440 }),

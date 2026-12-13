@@ -12,13 +12,39 @@ services:
     startCommand: npm start
     healthCheckPath: /api/health
     autoDeploy: true
+    # Accounts and vaults live in a SQLite file. On a paid Render plan add a
+    # persistent disk mounted at /var/data and set DATA_DIR=/var/data;
+    # otherwise accounts reset when the service restarts/redeploys.
     envVars:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
-        value: "22"
+        value: "24"
       - key: TRUST_PROXY
         value: "1"
+
+      # Multi-user accounts (invite-only). The first admin is created from
+      # these values on first boot when the database is empty. Change the
+      # password after first sign-in. AUTH_REQUIRED=0 disables sign-in
+      # (local dev only — never in production).
+      - key: AUTH_REQUIRED
+        value: "1"
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        sync: false
+      - key: DATA_DIR
+        value: data
+      - key: USER_TEXT_DAILY_LIMIT
+        value: "100"
+      - key: USER_IMAGE_DAILY_LIMIT
+        value: "20"
+      - key: GLOBAL_TEXT_DAILY_LIMIT
+        value: "2000"
+      - key: GLOBAL_IMAGE_DAILY_LIMIT
+        value: "200"
 
       # Leave these blank for same-origin Render deploys. If a separate frontend
       # (for example GitHub Pages) calls this API, set the exact origin here:
