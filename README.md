@@ -340,6 +340,18 @@ build. Those require the target environment and provider keys; see “Known limi
 Render runs `npm ci --include=dev && npm run build` then `npm start`; `/api/health` is the health check.
 The free plan may spin down when idle, so the first request can be slow.
 
+### Option A2 — Railway (Docker)
+
+`railway.json` builds the included `Dockerfile` and uses `/api/health` as the health check.
+
+1. Create a Railway project from the repository, or run `railway init` and `railway up`.
+2. Set `NODE_ENV=production` and `TRUST_PROXY=1` (Railway terminates TLS).
+3. Add the AI/research keys from `.env.example` in the service variables.
+4. Generate a public domain under **Settings → Networking**.
+
+The container builds the frontend and serves it from the same Express origin, so
+`ALLOWED_ORIGINS` is not needed.
+
 ### Option B — Docker / any Node host
 
 ```bash

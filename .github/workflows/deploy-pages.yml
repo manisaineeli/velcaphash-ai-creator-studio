@@ -32,6 +32,9 @@ concurrency:
 jobs:
   build:
     name: Build static frontend
+    # Skip instead of failing every push until a backend URL is configured.
+    # Enable this workflow by setting the VITE_API_BASE_URL repository variable.
+    if: vars.VITE_API_BASE_URL != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
