@@ -1,0 +1,94 @@
+name: Deploy frontend to GitHub Pages
+
+# IMPORTANT: GitHub Pages can only host the static React build. It cannot run
+# Express or keep AI keys secret. This workflow deploys ONLY client/dist and
+# expects the backend to be deployed separately (see render.yaml / README).
+#
+# Repository setup:
+#   1. Settings > Pages > Source: GitHub Actions
+#   2. Settings > Secrets and variables > Actions > Variables:
+#        VITE_API_BASE_URL = https://your-backend.example.com
+#        VITE_BASE_PATH    = optional; defaults to /<repository-name>/,
+#                            or / when the repository is <user>.github.io
+#   3. On the backend, set ALLOWED_ORIGINS to the Pages origin, e.g.
+#        https://YOURNAME.github.io
+#
+# Do not add provider keys as VITE_* variables. Vite embeds them in public JS.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build static frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate split-deployment configuration
+        env:
+          API_BASE: ${{ vars.VITE_API_BASE_URL }}
+        run: |
+          if [ -z "$API_BASE" ]; then
+            echo "::error::Set the repository variable VITE_API_BASE_URL to the deployed backend URL, for example https://velcaphash-api.onrender.com. GitHub Pages cannot run Express."
+            exit 1
+          fi
+
+      - name: Build frontend for Pages
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          CONFIGURED_BASE_PATH: ${{ vars.VITE_BASE_PATH }}
+          REPOSITORY_NAME: ${{ github.event.repository.name }}
+        run: |
+          if [ -n "$CONFIGURED_BASE_PATH" ]; then
+            export VITE_BASE_PATH="$CONFIGURED_BASE_PATH"
+          elif [[ "$REPOSITORY_NAME" == *.github.io ]]; then
+            export VITE_BASE_PATH="/"
+          else
+            export VITE_BASE_PATH="/$REPOSITORY_NAME/"
+          fi
+          echo "Building with VITE_BASE_PATH=$VITE_BASE_PATH"
+          npm run build
+          touch client/dist/.nojekyll
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: client/dist
+
+  deploy:
+    name: Deploy Pages
+    runs-on: ubuntu-latest
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

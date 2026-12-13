@@ -1,0 +1,66 @@
+# Render Blueprint — one Node web service serving the Express API and the built
+# React frontend from the same origin. Deploy with: New > Blueprint.
+#
+# Render prompts for every `sync: false` value. You only need one text provider
+# key and one image provider key for the full studio; all other keys are optional.
+services:
+  - type: web
+    name: velcaphash-ai-creator-studio
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRUST_PROXY
+        value: "1"
+
+      # Leave these blank for same-origin Render deploys. If a separate frontend
+      # (for example GitHub Pages) calls this API, set the exact origin here:
+      # https://YOURNAME.github.io
+      - key: ALLOWED_ORIGINS
+        sync: false
+
+      # Provider selection: auto | openai | anthropic | gemini (text)
+      #                     auto | openai | gemini | stability (image)
+      - key: TEXT_PROVIDER
+        value: auto
+      - key: IMAGE_PROVIDER
+        value: auto
+
+      # Text + image (OpenAI can serve both roles)
+      - key: OPENAI_API_KEY
+        sync: false
+      # Text + image (separate text/image models)
+      - key: GEMINI_API_KEY
+        sync: false
+      # Text only
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # Image only
+      - key: STABILITY_API_KEY
+        sync: false
+
+      # Optional verified research sources. Without them, trends are labelled
+      # AI hypotheses only.
+      - key: YOUTUBE_API_KEY
+        sync: false
+      - key: REDDIT_CLIENT_ID
+        sync: false
+      - key: REDDIT_CLIENT_SECRET
+        sync: false
+      - key: REDDIT_PUBLIC_FALLBACK
+        value: "1"
+
+      # Optional tuning
+      - key: AI_MAX_RETRIES
+        value: "2"
+      - key: AI_RATE_MAX
+        value: "40"
+      - key: IMAGE_RATE_MAX
+        value: "12"

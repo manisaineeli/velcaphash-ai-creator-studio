@@ -1,0 +1,35 @@
+{
+  "name": "velcaphash-ai-creator-studio",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "VelCapHash AI Creator Growth Studio - thumbnails, stories, reels and creator research with configurable AI providers.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node node_modules/concurrently/dist/bin/concurrently.js -k -n api,web -c yellow,green \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:server": "node --watch server/index.js",
+    "dev:client": "node node_modules/vite/bin/vite.js",
+    "build": "node node_modules/vite/bin/vite.js build",
+    "preview": "node node_modules/vite/bin/vite.js preview",
+    "start": "node server/index.js",
+    "test": "node --test server/test/*.test.js",
+    "check": "npm test && npm run build"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "multer": "^2.0.2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "vite": "^6.0.7"
+  }
+}
